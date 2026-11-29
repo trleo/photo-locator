@@ -1,0 +1,14 @@
+data/
+logs/
+__pycache__/
+*.pyc
+*.db
+phaseA/*/venv/
+phaseA/v6/backend/venv/
+phaseA/v6/backend/data/
+geo-sleuth/.git/
+geo-sleuth/.geo-cache/
+phaseA/matcher/lightglue-src/.git/
+*.jpg
+*.jpeg
+*.png

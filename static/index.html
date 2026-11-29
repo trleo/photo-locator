@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Locator — v6</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <span class="pin" aria-hidden="true">📍</span>
+  <h1>Photo Locator</h1>
+  <span class="badge scene">v6</span>
+</header>
+<p class="tagline">Upload one photo. No account needed. If the photo has GPS data, you get it instantly. Otherwise the configured AI model tries to identify it — and says so honestly if it can't. A deep investigation re-examines the clues against map data, Mapillary street-level photos, and geometric verification.</p>
+
+<div class="card">
+  <p class="small" id="modelStatus">Checking model status…</p>
+  <form id="form">
+    <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload a photo">
+      <span class="big-emoji" aria-hidden="true">🖼️</span>
+      <strong>Drop a photo here, or tap to choose one</strong><br>
+      <span class="small">JPG, PNG, or WebP · max 10 MB · one photo at a time</span>
+      <input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" required>
+    </div>
+    <br>
+    <button id="submit" type="submit">Find location</button>
+  </form>
+  <img id="preview" alt="Uploaded photo preview">
+  <p id="status" class="small" role="status"></p>
+  <div id="result" aria-live="polite"></div>
+
+  <div id="deep-section">
+    <h2>🔍 Deep investigation</h2>
+    <p class="small">The fast check could not reliably identify this photo. A deep investigation re-examines the clues and checks them against map data, Mapillary reference photos, and geometric verification. It is slow — it can take minutes — and it may still end without one exact location. You will see its steps, hypotheses, and map candidates as it works.</p>
+    <button id="deep-start" type="button">Run deep investigation</button>
+    <button id="deep-report-btn" type="button" class="ghost" style="display:none">📄 Printable report</button>
+    <p class="small">One deep investigation at a time. Please keep this page open while it runs.</p>
+    <div id="deep-result" style="display:none"></div>
+  </div>
+</div>
+
+<footer>
+  <p>One photo at a time. Photos are stored only on this server's uploads folder for this MVP — delete them manually if you don't want them kept. Use only your own photos, or photos you have permission to analyse. <a href="/admin">Admin: set AI model →</a></p>
+  <p>v6 adds: scene-type checklists, Mapillary as the primary street-level source, GeoCLIP candidate generation, LightGlue + PoseLib geometric verification, and cost-per-job tracking. A pinpoint is only claimed when the gate passes with at least two independent kinds of evidence.</p>
+</footer>
+</div>
+
+<script>
+const form = document.getElementById('form');
+const photo = document.getElementById('photo');
+const dropzone = document.getElementById('dropzone');
+const preview = document.getElementById('preview');
+const statusEl = document.getElementById('status');
+const resultEl = document.getElementById('result');
+const submit = document.getElementById('submit');
+
+async function refreshStatus(){
+  try{
+    const r = await fetch('/api/config'); const j = await r.json();
+    document.getElementById('modelStatus').textContent = j.configured
+      ? 'AI model configured: ' + j.model + ' (' + j.base_url + ')' + (j.has_token ? ' · token saved ' + j.token_hint : ' · no token saved')
+      : 'No AI model configured yet — photos with GPS will still work, others will ask you to configure a model in Admin.';
+  }catch(e){ document.getElementById('modelStatus').textContent = 'Could not reach the server.'; }
+}
+refreshStatus();
+
+dropzone.addEventListener('click', ()=> photo.click());
+dropzone.addEventListener('keydown', (e)=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); photo.click(); } });
+['dragenter','dragover'].forEach(ev=> dropzone.addEventListener(ev, (e)=>{ e.preventDefault(); dropzone.classList.add('over'); }));
+['dragleave','drop'].forEach(ev=> dropzone.addEventListener(ev, (e)=>{ e.preventDefault(); dropzone.classList.remove('over'); }));
+dropzone.addEventListener('drop', (e)=>{
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if(!f) return;
+  const dt = new DataTransfer(); dt.items.add(f); photo.files = dt.files;
+  photo.dispatchEvent(new Event('change'));
+});
+
+photo.addEventListener('change', ()=>{
+  const f = photo.files[0]; if(!f) return;
+  preview.src = URL.createObjectURL(f); preview.style.display = 'block';
+  resultEl.style.display = 'none';
+});
+
+function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function confPct(c){ return c==='high'?85 : c==='medium'?55 : 25; }
+
+form.addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  const f = photo.files[0]; if(!f) return;
+  submit.disabled = true; statusEl.textContent = 'Uploading…'; resultEl.style.display = 'none';
+  const fd = new FormData(); fd.append('photo', f);
+  let res, data;
+  try{
+    res = await fetch('/api/locate', {method:'POST', body: fd});
+    data = await res.json();
+  }catch(err){ statusEl.innerHTML = '<span class="error">Upload failed: could not reach the server.</span>'; submit.disabled = false; return; }
+  if(!res.ok){ statusEl.innerHTML = '<span class="error">' + esc(data.error || 'Upload failed') + '</span>'; submit.disabled = false; return; }
+  statusEl.textContent = 'Processing… (one photo at a time, please wait)';
+  const jobId = data.job_id;
+  const timer = setInterval(async ()=>{
+    let r, j;
+    try{ r = await fetch('/api/job/' + jobId); j = await r.json(); }
+    catch(err){ return; }
+    if(j.status === 'processing') return;
+    clearInterval(timer); submit.disabled = false;
+    if(j.status === 'failed'){ statusEl.innerHTML = '<span class="error">Failed: ' + esc(j.error || 'unknown error') + '</span>'; return; }
+    if(j.status === 'rate_limited'){ statusEl.innerHTML = '<span class="error">Rate limited: ' + esc(j.error || 'The AI provider is rate-limiting requests. Please wait and try again.') + '</span>'; return; }
+    if(j.status === 'needs_model'){ statusEl.textContent = 'No model configured.'; resultEl.innerHTML = '<div class="big">No AI model configured</div><p>Photos with GPS still work. Configure a model in <a href="/admin">Admin</a> to identify other photos.</p>'; resultEl.style.display = 'block'; return; }
+    statusEl.textContent = 'Done.';
+    let html = '';
+    if(j.source === 'exif') html += '<div class="big">📌 ' + j.latitude + ', ' + j.longitude + '</div><p>From the photo\u2019s own GPS metadata — no AI guess.</p>';
+    else if(j.can_identify) html += '<div class="big">📌 ' + esc(j.location_name || [j.area, j.city, j.country].filter(Boolean).join(', ')) + '</div><p>' + j.latitude + ', ' + j.longitude + '</p>';
+    else html += '<div class="big">Could not reliably identify this photo</div><p>' + esc(j.reasoning || '') + '</p>';
+    html += '<div class="meter"><div class="meter-fill" style="width:' + confPct(j.confidence) + '%;"></div></div>';
+    html += '<p><span class="badge ' + (j.confidence || 'low') + '">confidence: ' + esc(j.confidence || 'low') + '</span> <span class="badge source">source: ' + esc(j.source || 'none') + '</span>' + (j.can_identify ? ' <span class="badge verified">identified</span>' : ' <span class="badge failed">not identified</span>') + '</p>';
+    if(j.clues && j.clues.length) html += '<p><b>Clues:</b> ' + j.clues.map(c=>esc(c)).join(' · ') + '</p>';
+    if(j.reasoning && j.can_identify) html += '<p>' + esc(j.reasoning) + '</p>';
+    if(j.maps && j.maps.openstreetmap) html += '<p><a target="_blank" rel="noopener" href="' + j.maps.openstreetmap + '">Open in OpenStreetMap</a> · <a target="_blank" rel="noopener" href="' + j.maps.google_maps + '">Open in Google Maps</a></p>';
+    if(j.exif && (j.exif.camera || j.exif.taken_at)) html += '<p class="small">Photo info: ' + esc([j.exif.camera, j.exif.taken_at].filter(Boolean).join(' · ')) + '</p>';
+    if(j.cost) html += '<p class="small">Cost of this check: ' + esc(typeof j.cost === 'object' ? JSON.stringify(j.cost) : String(j.cost)) + '</p>';
+    resultEl.innerHTML = html; resultEl.style.display = 'block';
+    if(window.DeepUI){
+      DeepUI.showDeepSectionIfNeeded(j);
+      const btn = document.getElementById('deep-start');
+      if(btn) btn.onclick = ()=> DeepUI.start(jobId, document.getElementById('deep-result'), btn);
+    }
+  }, 2000);
+});
+</script>
+<script src="/deep-ui.js"></script>
+</body>
+</html>

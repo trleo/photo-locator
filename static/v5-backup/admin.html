@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin — Photo Locator MVP</title>
+<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:720px;margin:0 auto;padding:24px;background:#f6f7f9;color:#111}
+.card{background:#fff;border-radius:16px;padding:24px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+label{display:block;margin:16px 0 4px;font-weight:600}
+input{width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;box-sizing:border-box}
+button{background:#111;color:#fff;border:0;border-radius:10px;padding:12px 20px;font-size:16px;cursor:pointer;margin-top:16px}
+.warn{background:#fff3cd;border-radius:10px;padding:12px;font-size:14px}
+.small{font-size:13px;color:#666} a{color:#1a56db}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>Admin — AI model settings</h1>
+<p class="warn">⚠️ MVP note: this admin page has no login unless you start the server with an <code>ADMIN_KEY</code> environment variable. For any public deployment, set <code>ADMIN_KEY</code> and protect <code>/admin</code> — otherwise anyone could change your model and spend your API credit.</p>
+<p class="small" id="current">Loading current settings…</p>
+<form id="form">
+<label>Base URL</label>
+<input id="base_url" placeholder="https://api.openai.com/v1" required>
+<p class="small">Any OpenAI-compatible base URL. Examples: OpenAI <code>https://api.openai.com/v1</code>, a local Ollama server <code>http://localhost:11434/v1</code>, or another provider's <code>/v1</code> endpoint. The app appends <code>/chat/completions</code> automatically.</p>
+<label>Model name</label>
+<input id="model" placeholder="gpt-4o-mini" required>
+<p class="small">Must be a vision-capable model on that provider, otherwise photo analysis will fail.</p>
+<label>API token / key</label>
+<input id="api_key" type="password" placeholder="sk-… (leave blank to keep the saved token)">
+<label id="adminKeyLabel" style="display:none">Admin key (required by this server)</label>
+<input id="admin_key" type="password" style="display:none" placeholder="Admin key">
+<button type="submit">Save model settings</button>
+</form>
+<p id="msg" class="small"></p>
+<p><a href="/">← Back to upload</a></p>
+</div>
+<script>
+async function load(){
+  const r = await fetch('/api/config'); const j = await r.json();
+  document.getElementById('current').textContent = j.configured
+    ? `Currently: ${j.model} at ${j.base_url} — token saved: ${j.has_token ? 'yes ' + j.token_hint : 'no'}`
+    : 'No model configured yet.';
+  document.getElementById('base_url').value = j.base_url || '';
+  document.getElementById('model').value = j.model || '';
+  if(j.admin_key_required){ document.getElementById('adminKeyLabel').style.display='block'; document.getElementById('admin_key').style.display='block'; }
+}
+load();
+document.getElementById('form').addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  const payload = {base_url: document.getElementById('base_url').value.trim(), model: document.getElementById('model').value.trim(), api_key: document.getElementById('api_key').value, admin_key: document.getElementById('admin_key').value || undefined};
+  // Leaving the token blank keeps the previously saved token.
+  const res = await fetch('/api/admin/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
+  const j = await res.json();
+  document.getElementById('msg').textContent = res.ok ? 'Saved.' : ('Error: ' + (j.error || 'failed'));
+  if(res.ok) load();
+});
+</script>
+</body>
+</html>

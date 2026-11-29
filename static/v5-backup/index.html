@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Locator — MVP</title>
+<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:720px;margin:0 auto;padding:24px;background:#f6f7f9;color:#111}
+.card{background:#fff;border-radius:16px;padding:24px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+h1{margin:0 0 8px} p.muted{color:#666;margin-top:0}
+input[type=file]{margin:16px 0}
+button{background:#111;color:#fff;border:0;border-radius:10px;padding:12px 20px;font-size:16px;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}
+img#preview{max-width:100%;border-radius:12px;margin-top:16px;display:none}
+#result{margin-top:20px;padding:16px;border-radius:12px;background:#f0f4ff;display:none}
+#result .big{font-size:20px;font-weight:700}
+.badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:13px;background:#ddd}
+.badge.high{background:#c8f7c5}.badge.medium{background:#ffe9a8}.badge.low{background:#ffd0c8}
+a{color:#1a56db} .small{font-size:13px;color:#666} .error{color:#b00020}
+#deep-section{margin-top:20px;padding:16px;border-radius:12px;background:#fff7e6;border:1px solid #f0d9a8;display:none}
+#deep-section h2{margin:0 0 8px;font-size:18px}
+#deep-section h3{margin:16px 0 6px;font-size:15px}
+#deep-result{margin-top:12px}
+.deep-log{margin:8px 0;padding-left:20px}
+.deep-step{margin:6px 0}
+.deep-step-name{font-weight:600}
+.deep-step-status{font-size:13px;color:#666}
+.deep-step-detail{font-size:13px;color:#555}
+.deep-hypotheses,.deep-candidates{margin:8px 0;padding-left:20px}
+.deep-hero{margin:12px 0}
+.deep-meter{background:#eee;height:10px;border-radius:999px;overflow:hidden}
+.deep-meter-fill{background:#1a56db;height:10px}
+.deep-warn{background:#fff7e6;border:1px solid #f0d9a8;border-radius:12px;padding:12px;margin:12px 0}
+.deep-card{border:1px solid #ddd;border-radius:12px;padding:14px;margin:10px 0;background:#fff}
+.deep-sat{max-width:100%;border-radius:8px;margin:8px 0}
+.deep-hypotheses li,.deep-candidates li{margin:6px 0}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>📍 Photo Locator</h1>
+<p class="muted">Upload one photo. No account needed. If the photo has GPS data, you'll get it instantly. Otherwise the configured AI model will try to identify it — and it will say so honestly if it can't.</p>
+<p class="small" id="modelStatus">Checking model status…</p>
+<form id="form">
+<input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" required>
+<br>
+<button id="submit" type="submit">Find location</button>
+</form>
+<img id="preview" alt="Uploaded photo preview">
+<p id="status" class="small"></p>
+<div id="result"></div>
+<div id="deep-section" style="display:none">
+  <h2>🔍 Deep investigation</h2>
+  <p class="small">The fast check could not reliably identify this photo. A deep investigation re-examines the clues and checks them against map data. It is slow — it can take minutes — and it may still end without one exact location. You will see its steps, hypotheses, and map candidates as it works.</p>
+  <button id="deep-start" type="button">Run deep investigation</button>
+  <p class="small">One deep investigation at a time. Please keep this page open while it runs.</p>
+  <div id="deep-result" style="display:none"></div>
+</div>
+<p class="small">One photo at a time. Photos are stored only on this server's uploads folder for this MVP — delete them manually if you don't want them kept. Use only your own photos, or photos you have permission to analyse. <a href="/admin">Admin: set AI model →</a></p>
+</div>
+<script>
+const form = document.getElementById('form');
+const photo = document.getElementById('photo');
+const preview = document.getElementById('preview');
+const statusEl = document.getElementById('status');
+const resultEl = document.getElementById('result');
+const submit = document.getElementById('submit');
+
+async function refreshStatus(){
+  try{
+    const r = await fetch('/api/config'); const j = await r.json();
+    document.getElementById('modelStatus').textContent = j.configured
+      ? `AI model configured: ${j.model} (${j.base_url})${j.has_token ? ' · token saved ' + j.token_hint : ' · no token saved'}`
+      : 'No AI model configured yet — photos with GPS will still work, others will ask you to configure a model in Admin.';
+  }catch(e){ document.getElementById('modelStatus').textContent = 'Could not reach the server.'; }
+}
+refreshStatus();
+
+photo.addEventListener('change', ()=>{
+  const f = photo.files[0]; if(!f) return;
+  preview.src = URL.createObjectURL(f); preview.style.display = 'block';
+  resultEl.style.display = 'none';
+});
+
+form.addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  const f = photo.files[0]; if(!f) return;
+  submit.disabled = true; statusEl.textContent = 'Uploading…'; resultEl.style.display = 'none';
+  const fd = new FormData(); fd.append('photo', f);
+  const res = await fetch('/api/locate', {method:'POST', body: fd});
+  const data = await res.json();
+  if(!res.ok){ statusEl.innerHTML = `<span class="error">${data.error || 'Upload failed'}</span>`; submit.disabled = false; return; }
+  statusEl.textContent = 'Processing… (one photo at a time, please wait)';
+  const jobId = data.job_id;
+  const timer = setInterval(async ()=>{
+    const r = await fetch('/api/job/' + jobId); const j = await r.json();
+    if(j.status === 'processing') return;
+    clearInterval(timer); submit.disabled = false;
+    if(j.status === 'failed'){ statusEl.innerHTML = `<span class="error">Failed: ${j.error || 'unknown error'}</span>`; return; }
+    if(j.status === 'rate_limited'){ statusEl.innerHTML = `<span class="error">Rate limited: ${j.error || 'The AI provider is rate-limiting requests. Please wait and try again.'}</span>`; return; }
+    statusEl.textContent = j.status === 'needs_model' ? 'No model configured.' : 'Done.';
+    let html = '';
+    if(j.source === 'exif') html += `<div class="big">📌 ${j.latitude}, ${j.longitude}</div><p>From the photo's own GPS metadata — no AI guess.</p>`;
+    else if(j.can_identify) html += `<div class="big">📌 ${j.location_name || [j.area, j.city, j.country].filter(Boolean).join(', ')}</div><p>${j.latitude}, ${j.longitude}</p>`;
+    else html += `<div class="big">Could not reliably identify this photo</div><p>${j.reasoning || ''}</p>`;
+    html += `<p><span class="badge ${j.confidence || 'low'}">confidence: ${j.confidence || 'low'}</span> <span class="badge">source: ${j.source || 'none'}</span></p>`;
+    if(j.clues && j.clues.length) html += '<p><b>Clues:</b> ' + j.clues.map(c=>c.replace(/</g,'&lt;')).join(' · ') + '</p>';
+    if(j.reasoning && j.can_identify) html += `<p>${j.reasoning.replace(/</g,'&lt;')}</p>`;
+    if(j.maps && j.maps.openstreetmap) html += `<p><a target="_blank" rel="noopener" href="${j.maps.openstreetmap}">Open in OpenStreetMap</a> · <a target="_blank" rel="noopener" href="${j.maps.google_maps}">Open in Google Maps</a></p>`;
+    if(j.exif && (j.exif.camera || j.exif.taken_at)) html += `<p class="small">Photo info: ${[j.exif.camera, j.exif.taken_at].filter(Boolean).join(' · ')}</p>`;
+    resultEl.innerHTML = html; resultEl.style.display = 'block';
+    if(window.DeepUI){
+      DeepUI.showDeepSectionIfNeeded(j);
+      const btn = document.getElementById('deep-start');
+      if(btn) btn.onclick = ()=> DeepUI.start(jobId, document.getElementById('deep-result'), btn);
+    }
+  }, 2000);
+});
+</script>
+<script src="/deep-ui.js"></script>
+</body>
+</html>
