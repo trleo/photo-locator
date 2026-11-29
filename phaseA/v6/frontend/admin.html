@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin — Photo Locator v6</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="wrap">
+<div class="topbar">
+  <h1 style="margin:0">Admin — AI model settings</h1>
+  <a href="/">← Back to upload</a>
+</div>
+<p class="warn">⚠️ MVP note: this admin page has no login unless you start the server with an <code>ADMIN_KEY</code> environment variable. For any public deployment, set <code>ADMIN_KEY</code> and protect <code>/admin</code> — otherwise anyone could change your model and spend your API credit.</p>
+
+<div class="card">
+  <p class="small" id="current">Loading current settings…</p>
+  <form id="form">
+    <label for="base_url">Base URL</label>
+    <input id="base_url" type="url" placeholder="https://api.openai.com/v1" required>
+    <p class="small">Any OpenAI-compatible base URL. Examples: OpenAI <code>https://api.openai.com/v1</code>, TokenHarbor <code>https://tokenharbor.ai/v1</code>, a local Ollama server <code>http://localhost:11434/v1</code>. The app appends <code>/chat/completions</code> automatically, so a base URL ending in <code>/chat/completions</code> is fine too.</p>
+
+    <label for="model">Model name</label>
+    <input id="model" type="text" placeholder="glm-5.3-flash" required>
+    <p class="small">Must be a vision-capable model on that provider, otherwise photo analysis will fail.</p>
+
+    <label for="api_key">API token / key</label>
+    <input id="api_key" type="password" placeholder="Leave blank to keep the saved token" autocomplete="off">
+    <p class="small">The token is stored server-side only, never returned to the browser. Leaving it blank keeps the previously saved token.</p>
+
+    <label id="adminKeyLabel" for="admin_key" style="display:none">Admin key (required by this server)</label>
+    <input id="admin_key" type="password" style="display:none" placeholder="Admin key" autocomplete="off">
+    <button type="submit">Save model settings</button>
+  </form>
+  <p id="msg" class="small" role="status"></p>
+</div>
+
+<div class="card">
+  <h2>Model preflight — TokenHarbor Agent Pass</h2>
+  <div class="note">
+    <p>Before you save, check the model is actually included in your pass. A model that is not included is rejected with <code>402 model_not_in_plan</code> and nothing is charged — that is how Gemini 3.8 Flash was caught on 2026-11-29.</p>
+    <p><b>Included in Agent Pass</b> (use one of these):</p>
+    <ul>
+      <li><b>glm-5.3-flash</b> — current model, boosted 2× against the allowance</li>
+      <li><b>gpt-5.6-luna</b> — included by name</li>
+      <li><b>mimo-v2.5-pro</b> — included by name</li>
+      <li><b>qwen3.8-flash</b>, <b>deepseek-v4.1-flash</b>, <b>mimo-v2.6-flash</b> — included by the price rule, verify with one photo first</li>
+    </ul>
+    <p><b>NOT included in Agent Pass</b> (needs Office/Frontier Pass or a top-up):</p>
+    <ul>
+      <li><b>gemini-3.8-flash</b> — proven 402 on 2026-11-29</li>
+      <li>All Claude Sonnet/Opus, GPT-6 family, Grok 4.x, non-flash GLM 5.3, Qwen3.8 Max, DeepSeek V4 Pro</li>
+    </ul>
+    <p class="small">Agent Pass allowance: $10 per 4-week cycle, $2.50 per 7-day window, unused does not carry forward. GLM 5.3 Flash counts at 50% against the allowance because of the 2× boost.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h2>v6 pipeline — what runs where</h2>
+  <dl class="kv">
+    <dt>Fast check</dt><dd>The model above, plus EXIF GPS when the photo has it (no AI call).</dd>
+    <dt>Candidates</dt><dd>GeoCLIP proposes places (candidate generation only — a probability is never proof).</dd>
+    <dt>Street level</dt><dd>Mapillary is the primary source; Google Street View is fallback only.</dd>
+    <dt>Verification</dt><dd>LightGlue + SuperPoint matching, PoseLib pose/homography. Needs ≥12 inliers and ratio ≥0.25 to pass.</dd>
+    <dt>Decision</dt><dd>Code, not a model. A pinpoint needs the gate to pass with ≥2 independent kinds of evidence.</dd>
+  </dl>
+</div>
+</div>
+
+<script>
+async function load(){
+  try{
+    const r = await fetch('/api/config'); const j = await r.json();
+    document.getElementById('current').textContent = j.configured
+      ? 'Currently: ' + j.model + ' at ' + j.base_url + ' — token saved: ' + (j.has_token ? 'yes ' + j.token_hint : 'no')
+      : 'No model configured yet.';
+    document.getElementById('base_url').value = j.base_url || '';
+    document.getElementById('model').value = j.model || '';
+    if(j.admin_key_required){ document.getElementById('adminKeyLabel').style.display='block'; document.getElementById('admin_key').style.display='block'; }
+  }catch(e){ document.getElementById('current').textContent = 'Could not reach the server.'; }
+}
+load();
+document.getElementById('form').addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  const msg = document.getElementById('msg');
+  const payload = {base_url: document.getElementById('base_url').value.trim(), model: document.getElementById('model').value.trim(), api_key: document.getElementById('api_key').value, admin_key: document.getElementById('admin_key').value || undefined};
+  let res, j;
+  try{
+    res = await fetch('/api/admin/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
+    j = await res.json();
+  }catch(err){ msg.textContent = 'Error: could not reach the server.'; return; }
+  msg.textContent = res.ok ? 'Saved.' : ('Error: ' + (j.error || 'failed'));
+  if(res.ok) load();
+});
+</script>
+</body>
+</html>

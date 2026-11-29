@@ -1,0 +1,12 @@
+{
+ "matches": 86,
+ "verification": {
+  "model": "homography",
+  "inliers": 14,
+  "total": 86,
+  "inlier_ratio": 0.163,
+  "reproj_px": 2.966,
+  "valid_model": true,
+  "pass": false
+ }
+}

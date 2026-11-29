@@ -1,0 +1,36 @@
+[Unit]
+Description=Photo Locator MVP (Phase A)
+Documentation=file:///home/hatch/workspace/photo-locator-mvp/HEAD-PROGRAMMER-PLAN.md
+# Deployment target only (Railway/Render persistent container, or a
+# Linux host the user approves). DO NOT install this unit on the
+# current dev VM without an explicit go-ahead: the 2026-11-16
+# decision declining a local auto-restart check stands, and this
+# file is delivered, not installed.
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=photo-locator
+Group=photo-locator
+WorkingDirectory=/srv/photo-locator
+Environment=HOST=127.0.0.1
+Environment=PORT=8001
+Environment=PHOTO_LOCATOR_DB=/srv/photo-locator/data/photo-locator.db
+# Run inside the project venv (FastAPI target stack lives there;
+# see REPORT.md: system pip is PEP 668-blocked, venv install works).
+ExecStart=/srv/photo-locator/.venv/bin/python app.py --port 8001
+# The app itself recovers interrupted jobs at startup via
+# Store.requeue_interrupted(); systemd only restarts the process.
+Restart=on-failure
+RestartSec=5
+StartLimitIntervalSec=3600
+StartLimitBurst=6
+# Logs: the app + supervisor write logs/server-YYYY-MM-DD.log in the
+# project logs/ directory (existing convention). Journal is a second
+# copy, not the primary log.
+StandardOutput=append:/srv/photo-locator/logs/server-%Y-%m-%d.log
+StandardError=append:/srv/photo-locator/logs/server-%Y-%m-%d.log
+
+[Install]
+WantedBy=multi-user.target

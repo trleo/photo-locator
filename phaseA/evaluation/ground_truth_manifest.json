@@ -1,0 +1,8 @@
+{
+  "set": "Set A",
+  "version": "0.1-seed-only",
+  "ground_truth_file": "ground_truth_sealed.json",
+  "ground_truth_sha256": "dffc30287a290cb26b7c46a5e1aa3c28e4afc86bef940c8dfe720b6e4bbba5a1",
+  "sealed_at": "2026-11-29T07:00:58.226899+00:00",
+  "sealed_by": "Evaluation stream lead"
+}
