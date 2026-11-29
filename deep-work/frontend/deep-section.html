@@ -1,0 +1,66 @@
+<!--
+  PHOTO LOCATOR — DEEP INVESTIGATION SECTION (snippet, not a full page)
+  ====================================================================
+  WHERE IT PLUGS IN (main page, static/index.html):
+    1. Copy this whole <div id="deep-section"> block into the main card,
+       directly AFTER the fast-result <div id="result">.
+    2. Copy the <style> block into the main page <head>, or keep it here
+       if the main page is assembled from snippets — the classes are
+       prefixed "deep-" so they will not clash with the main page.
+    3. Add <script src="deep-ui.js"></script> — in the real app this file
+       lives where the main page serves its JS from; the merge step must
+       point the src at that served path (see the merge notes below).
+    4. In the main page's fast-job polling code, after a fast job finishes:
+         DeepUI.showDeepSectionIfNeeded(j);
+         // and wire the button once, e.g. on first render:
+         // document.getElementById('deep-start').onclick = function () {
+         //   DeepUI.start(jobId,
+         //     document.getElementById('deep-result'),
+         //     document.getElementById('deep-start'));
+         // };
+       Do NOT show this section for EXIF or identified fast results:
+       it is shown only when fastResult.can_identify === false.
+    5. Do NOT pass any credential, token, or admin value into this
+       snippet or into DeepUI. DeepUI renders a whitelist of fields only
+       and never displays a token.
+
+  BEHAVIOUR:
+    - Hidden by default (style="display:none"). DeepUI.showDeepSectionIfNeeded
+      shows it only when the fast result says can_identify=false.
+    - Clicking "Run deep investigation" POSTs /api/deep with the fast
+      job id, then polls /api/deep/<deep_job_id> every 3 seconds.
+    - Deep investigations are slow (minutes, not seconds) and may still
+      end without a pinpoint. The result area always shows steps,
+      hypotheses, OSM candidates, and a conclusion — candidates are
+      leads to check, never presented as a confirmed pin.
+-->
+
+<style>
+  #deep-section{margin-top:20px;padding:16px;border-radius:12px;background:#fff7e6;border:1px solid #f0d9a8;display:none}
+  #deep-section h2{margin:0 0 8px;font-size:18px}
+  #deep-section h3{margin:16px 0 6px;font-size:15px}
+  #deep-result{margin-top:12px}
+  #deep-result .big{font-size:20px;font-weight:700}
+  .deep-log{margin:8px 0;padding-left:20px}
+  .deep-step{margin:6px 0}
+  .deep-step-name{font-weight:600}
+  .deep-step-status{font-size:13px;color:#666}
+  .deep-step-detail{font-size:13px;color:#555}
+  .deep-hypotheses,.deep-candidates{margin:8px 0;padding-left:20px}
+  .deep-hypotheses li,.deep-candidates li{margin:6px 0}
+</style>
+
+<div id="deep-section" style="display:none">
+  <h2>🔍 Deep investigation</h2>
+  <p class="small">
+    The fast check could not reliably identify this photo. A deep investigation
+    re-examines the clues and checks them against map data. It is slow — it can
+    take minutes — and it may still end without one exact location. You will see
+    its steps, hypotheses, and map candidates as it works.
+  </p>
+  <button id="deep-start" type="button">Run deep investigation</button>
+  <p class="small" id="deep-note">
+    One deep investigation at a time. Please keep this page open while it runs.
+  </p>
+  <div id="deep-result" style="display:none"></div>
+</div>
